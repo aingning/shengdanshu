@@ -8,21 +8,20 @@
   html, body { margin: 0; height: 100%; background: #03060f; overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; }
   #hint {
-    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 10px;
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    display: flex; align-items: center;
     font: 12px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
     color: rgba(190, 215, 235, .42); letter-spacing: .2em; user-select: none;
     pointer-events: none;
   }
-  #hintText { transition: opacity 1s ease .3s; }
   #musicBtn {
-    pointer-events: auto; cursor: pointer;
-    font: inherit; letter-spacing: .1em;
+    pointer-events: auto; cursor: pointer; flex: none;
+    font: inherit; letter-spacing: .05em;
     color: rgba(190, 215, 235, .78);
     background: transparent;
     border: 1px solid rgba(178, 214, 255, .38);
     border-radius: 999px;
-    padding: 4px 12px;
+    padding: 5px 14px;
     -webkit-tap-highlight-color: transparent;
   }
   #musicBtn:active { border-color: rgba(178, 214, 255, .85); color: #fff; }
@@ -30,13 +29,12 @@
 </head>
 <body>
 <canvas id="stage"></canvas>
-<div id="hint"><span id="hintText">点击画面 · 重新播放</span><button id="musicBtn" type="button" aria-label="音乐开关">♪ 音乐 开</button></div>
+<div id="hint"><button id="musicBtn" type="button" aria-label="音乐开关">♪ 开启音乐</button></div>
 <script>
 'use strict';
 
 const canvas = document.getElementById('stage');
 const ctx = canvas.getContext('2d', { alpha: false });
-const hintText = document.getElementById('hintText');
 const musicBtn = document.getElementById('musicBtn');
 
 const DPR = Math.min(window.devicePixelRatio || 1, 2);
@@ -1116,7 +1114,6 @@ function loop(now) {
   const dt = clamp((now - lastTime) / 1000, 0.001, 0.05);
   lastTime = now;
   const t = (now - startTime) / 1000;
-  if (t > T.text) hintText.style.opacity = '0';
   render(t, dt);
   requestAnimationFrame(loop);
 }
@@ -1178,8 +1175,6 @@ function loadBgm() {
 
 function startMusic() {
   bgmWanted = true;
-  // iOS 17+：声明为 playback 音频会话，避免静音键/锁屏导致中断
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
   // 在用户手势内同步创建/恢复 AudioContext，兼容 iOS 自动播放限制
   if (!bgmCtx) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -1187,14 +1182,18 @@ function startMusic() {
       bgmCtx = new Ctx();
       bgmCtx.addEventListener('statechange', function () {
         // 系统中断（来电、锁屏、切后台等）恢复后自动续播
-        if (bgmNode && bgmWanted && !bgmMuted && bgmCtx.state === 'suspended') {
+        if (bgmNode && bgmWanted && !bgmMuted && bgmCtx.state !== 'running') {
           bgmCtx.resume();
         }
+        updateMusicBtn();
       });
     }
   }
   if (bgmBuf && bgmCtx) {
-    if (bgmCtx.state === 'suspended') bgmCtx.resume();
+    if (bgmCtx.state !== 'running') {
+      const p = bgmCtx.resume();
+      if (p && p.then) p.then(updateMusicBtn, function () {});
+    }
     if (!bgmNode) {
       const src = bgmCtx.createBufferSource();
       src.buffer = bgmBuf;
@@ -1205,6 +1204,7 @@ function startMusic() {
         bgmNode = null;
         bgmGain = null;
         if (bgmWanted && !bgmMuted) startMusic();
+        updateMusicBtn();
       };
       bgmGain = bgmCtx.createGain();
       bgmGain.gain.value = bgmMuted ? 0 : 0.6;
@@ -1213,6 +1213,7 @@ function startMusic() {
       src.start(0);
       bgmNode = src;
     }
+    updateMusicBtn();
     return;
   }
   if (bgmFetchFailed) {
@@ -1225,16 +1226,26 @@ function startMusic() {
     bgmEl.muted = bgmMuted;
     if (bgmEl.paused) {
       const p = bgmEl.play();
-      if (p && p.catch) p.catch(function () {});
+      if (p && p.then) p.then(updateMusicBtn, function () {});
     }
+    updateMusicBtn();
     return;
   }
   loadBgm();
+  updateMusicBtn();
+}
+
+function isMusicPlaying() {
+  if (bgmMuted) return false;
+  if (bgmNode && bgmCtx && bgmCtx.state === 'running') return true;
+  if (bgmEl && !bgmEl.paused) return true;
+  return false;
 }
 
 function updateMusicBtn() {
-  musicBtn.textContent = bgmMuted ? '♪ 音乐 关' : '♪ 音乐 开';
-  musicBtn.setAttribute('aria-pressed', bgmMuted ? 'false' : 'true');
+  const playing = isMusicPlaying();
+  musicBtn.textContent = playing ? '♪ 关闭音乐' : '♪ 开启音乐';
+  musicBtn.setAttribute('aria-pressed', playing ? 'true' : 'false');
 }
 
 function applyBgmMuted() {
@@ -1243,8 +1254,12 @@ function applyBgmMuted() {
 }
 
 function toggleMusic() {
-  bgmMuted = !bgmMuted;
-  if (!bgmMuted) startMusic();
+  if (isMusicPlaying()) {
+    bgmMuted = true;
+  } else {
+    bgmMuted = false;
+    startMusic();
+  }
   applyBgmMuted();
   updateMusicBtn();
 }
@@ -1271,7 +1286,6 @@ function replay() {
   spiralBurstAt = 0;
   buildRise();
   startMusic();
-  hintText.style.opacity = '0';
 }
 
 let resizeTimer = 0;
@@ -1302,7 +1316,6 @@ const tParam = parseFloat(new URLSearchParams(location.search).get('t'));
 startTime = performance.now() - (isFinite(tParam) ? tParam * 1000 : 0);
 lastTime = performance.now();
 requestAnimationFrame(loop);
-setTimeout(function () { hintText.style.opacity = '0'; }, 7000);
 </script>
 </body>
 </html>
