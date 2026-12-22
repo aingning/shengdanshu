@@ -1178,10 +1178,20 @@ function loadBgm() {
 
 function startMusic() {
   bgmWanted = true;
+  // iOS 17+：声明为 playback 音频会话，避免静音键/锁屏导致中断
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
   // 在用户手势内同步创建/恢复 AudioContext，兼容 iOS 自动播放限制
   if (!bgmCtx) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (Ctx) bgmCtx = new Ctx();
+    if (Ctx) {
+      bgmCtx = new Ctx();
+      bgmCtx.addEventListener('statechange', function () {
+        // 系统中断（来电、锁屏、切后台等）恢复后自动续播
+        if (bgmNode && bgmWanted && !bgmMuted && bgmCtx.state === 'suspended') {
+          bgmCtx.resume();
+        }
+      });
+    }
   }
   if (bgmBuf && bgmCtx) {
     if (bgmCtx.state === 'suspended') bgmCtx.resume();
@@ -1189,6 +1199,13 @@ function startMusic() {
       const src = bgmCtx.createBufferSource();
       src.buffer = bgmBuf;
       src.loop = true;
+      src.onended = function () {
+        // 兜底：若循环意外中断则重新开始
+        if (bgmNode !== src) return;
+        bgmNode = null;
+        bgmGain = null;
+        if (bgmWanted && !bgmMuted) startMusic();
+      };
       bgmGain = bgmCtx.createGain();
       bgmGain.gain.value = bgmMuted ? 0 : 0.6;
       src.connect(bgmGain);
@@ -1267,7 +1284,10 @@ window.addEventListener('keydown', function (e) {
   if (e.key === 'r' || e.key === 'R' || e.key === ' ') replay();
 });
 document.addEventListener('visibilitychange', function () {
-  if (!document.hidden) lastTime = performance.now();
+  if (!document.hidden) {
+    lastTime = performance.now();
+    if (bgmWanted) startMusic();
+  }
 });
 
 resize();
