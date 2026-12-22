@@ -9,21 +9,35 @@
   canvas { display: block; width: 100vw; height: 100vh; }
   #hint {
     position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px;
     font: 12px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
     color: rgba(190, 215, 235, .42); letter-spacing: .2em; user-select: none;
-    pointer-events: none; transition: opacity 1s ease .3s;
+    pointer-events: none;
   }
+  #hintText { transition: opacity 1s ease .3s; }
+  #musicBtn {
+    pointer-events: auto; cursor: pointer;
+    font: inherit; letter-spacing: .1em;
+    color: rgba(190, 215, 235, .78);
+    background: transparent;
+    border: 1px solid rgba(178, 214, 255, .38);
+    border-radius: 999px;
+    padding: 4px 12px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #musicBtn:active { border-color: rgba(178, 214, 255, .85); color: #fff; }
 </style>
 </head>
 <body>
 <canvas id="stage"></canvas>
-<div id="hint">点击画面 · 重新播放</div>
+<div id="hint"><span id="hintText">点击画面 · 重新播放</span><button id="musicBtn" type="button" aria-label="音乐开关">♪ 音乐 开</button></div>
 <script>
 'use strict';
 
 const canvas = document.getElementById('stage');
 const ctx = canvas.getContext('2d', { alpha: false });
-const hint = document.getElementById('hint');
+const hintText = document.getElementById('hintText');
+const musicBtn = document.getElementById('musicBtn');
 
 const DPR = Math.min(window.devicePixelRatio || 1, 2);
 let W = 1, H = 1, cx = 0, baseY = 0, treeH = 0, R0 = 0;
@@ -1102,7 +1116,7 @@ function loop(now) {
   const dt = clamp((now - lastTime) / 1000, 0.001, 0.05);
   lastTime = now;
   const t = (now - startTime) / 1000;
-  if (t > T.text) hint.style.opacity = '0';
+  if (t > T.text) hintText.style.opacity = '0';
   render(t, dt);
   requestAnimationFrame(loop);
 }
@@ -1130,26 +1144,106 @@ function resize() {
   buildTextLayers();
 }
 
-/* ---------- 背景音乐：本地 mp3 循环播放 ---------- */
+/* ---------- 背景音乐：mp3 预加载解码后循环播放（避免流式播放卡顿） ---------- */
 const BGM_SRC = '乌托邦 - I need you（宿命氛围感）.mp3';
-let bgm = null;
+let bgmWanted = false, bgmCtx = null, bgmBuf = null, bgmNode = null;
+let bgmEl = null, bgmLoading = false, bgmFetchFailed = false;
+let bgmGain = null, bgmMuted = false;
 
-function initAudio() {
-  if (bgm) return;
-  bgm = new Audio(encodeURI(BGM_SRC));
-  bgm.loop = true;
-  bgm.volume = 0.6;
-  bgm.preload = 'auto';
+function loadBgm() {
+  if (bgmLoading || bgmBuf || bgmFetchFailed) return;
+  bgmLoading = true;
+  fetch(encodeURI(BGM_SRC))
+    .then(function (r) { if (!r.ok) throw new Error('load failed'); return r.arrayBuffer(); })
+    .then(function (data) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) throw new Error('no AudioContext');
+      if (!bgmCtx) bgmCtx = new Ctx();
+      return new Promise(function (resolve, reject) {
+        bgmCtx.decodeAudioData(data, resolve, reject);
+      });
+    })
+    .then(function (buf) {
+      bgmBuf = buf;
+      bgmLoading = false;
+      if (bgmWanted) startMusic();
+    })
+    .catch(function () {
+      // file:// 等无法 fetch 的场景，回退到 <audio> 播放
+      bgmLoading = false;
+      bgmFetchFailed = true;
+      if (bgmWanted) startMusic();
+    });
 }
 
 function startMusic() {
-  initAudio();
-  if (!bgm) return;
-  if (bgm.paused) {
-    const p = bgm.play();
-    if (p && p.catch) p.catch(function () {});
+  bgmWanted = true;
+  // 在用户手势内同步创建/恢复 AudioContext，兼容 iOS 自动播放限制
+  if (!bgmCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) bgmCtx = new Ctx();
   }
+  if (bgmBuf && bgmCtx) {
+    if (bgmCtx.state === 'suspended') bgmCtx.resume();
+    if (!bgmNode) {
+      const src = bgmCtx.createBufferSource();
+      src.buffer = bgmBuf;
+      src.loop = true;
+      bgmGain = bgmCtx.createGain();
+      bgmGain.gain.value = bgmMuted ? 0 : 0.6;
+      src.connect(bgmGain);
+      bgmGain.connect(bgmCtx.destination);
+      src.start(0);
+      bgmNode = src;
+    }
+    return;
+  }
+  if (bgmFetchFailed) {
+    if (!bgmEl) {
+      bgmEl = new Audio(encodeURI(BGM_SRC));
+      bgmEl.loop = true;
+      bgmEl.volume = 0.6;
+      bgmEl.preload = 'auto';
+    }
+    bgmEl.muted = bgmMuted;
+    if (bgmEl.paused) {
+      const p = bgmEl.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+    return;
+  }
+  loadBgm();
 }
+
+function updateMusicBtn() {
+  musicBtn.textContent = bgmMuted ? '♪ 音乐 关' : '♪ 音乐 开';
+  musicBtn.setAttribute('aria-pressed', bgmMuted ? 'false' : 'true');
+}
+
+function applyBgmMuted() {
+  if (bgmGain) bgmGain.gain.value = bgmMuted ? 0 : 0.6;
+  if (bgmEl) bgmEl.muted = bgmMuted;
+}
+
+function toggleMusic() {
+  bgmMuted = !bgmMuted;
+  if (!bgmMuted) startMusic();
+  applyBgmMuted();
+  updateMusicBtn();
+}
+
+// 点击音乐按钮不触发画面重新播放
+['pointerdown', 'touchstart', 'touchend', 'click', 'keydown'].forEach(function (ev) {
+  musicBtn.addEventListener(ev, function (e) { e.stopPropagation(); });
+});
+musicBtn.addEventListener('click', toggleMusic);
+updateMusicBtn();
+
+// 自动播放受限：首次交互时补播
+['pointerdown', 'touchstart', 'touchend', 'click', 'keydown'].forEach(function (ev) {
+  window.addEventListener(ev, function () { startMusic(); }, { passive: true });
+});
+document.addEventListener('WeixinJSBridgeReady', function () { startMusic(); }, false);
 
 function replay() {
   startTime = performance.now();
@@ -1160,7 +1254,7 @@ function replay() {
   spiralBurstAt = 0;
   buildRise();
   startMusic();
-  hint.style.opacity = '0';
+  hintText.style.opacity = '0';
 }
 
 let resizeTimer = 0;
@@ -1188,7 +1282,7 @@ const tParam = parseFloat(new URLSearchParams(location.search).get('t'));
 startTime = performance.now() - (isFinite(tParam) ? tParam * 1000 : 0);
 lastTime = performance.now();
 requestAnimationFrame(loop);
-setTimeout(function () { hint.style.opacity = '0'; }, 7000);
+setTimeout(function () { hintText.style.opacity = '0'; }, 7000);
 </script>
 </body>
 </html>
