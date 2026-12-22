@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>点亮属于你的圣诞树 · 实时演示</title>
+<title>点亮 meng · meng 圣诞树</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#eef1f4;background:#040a12;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;min-height:100dvh;overflow:hidden}
 main{width:min(100vw,177.7778vh);width:min(100vw,177.7778dvh);aspect-ratio:16/9;position:relative;overflow:hidden;cursor:pointer}
@@ -26,6 +26,7 @@ canvas{position:absolute;inset:0;display:block;width:100%;height:100%}
 </style></head><body>
 <main id="stage" aria-label="四次拾色、穿树、烟花与银河"><div id="wish" aria-hidden="true"><span class="wish-name" id="wishName"></span><span class="wish-greet" id="wishGreet"></span></div></main>
 <p id="status" role="status">正在为mengmeng加载圣诞树 请稍等<span class="status-heart"><svg viewBox="0 0 32 29"><defs><linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a9b"/><stop offset=".45" stop-color="#ff2e55"/><stop offset="1" stop-color="#c40f37"/></linearGradient></defs><path fill="url(#hg)" d="M16 28.5S1.5 19.6 1.5 10.2C1.5 5.4 5.2 1.8 9.8 1.8c2.7 0 5 1.3 6.2 3.3 1.2-2 3.5-3.3 6.2-3.3 4.6 0 8.3 3.6 8.3 8.4C30.5 19.6 16 28.5 16 28.5z"/></svg></span></p>
+<audio id="bgm" src="乌托邦 - I need you（宿命氛围感）.mp3" loop preload="auto" playsinline></audio>
 <button id="musicBtn" class="music-btn" type="button" aria-label="播放音乐" aria-pressed="false"><span class="music-note">♪</span></button>
 <script>
 'use strict';
@@ -4793,93 +4794,53 @@ function drawGatheredStars(ctx,b,s,seeds) {
   const stage=document.getElementById('stage'),status=document.getElementById('status');
   const director=window.__director;
   if(!director){status.textContent='当前浏览器无法启动画面，请使用 Safari / Chrome 等浏览器，或开启硬件加速后重试。';return;}
-  // 背景音乐：乌托邦 - I need you
-  const BGM_SRC='乌托邦 - I need you（宿命氛围感）.mp3';
+  // 背景音乐：乌托邦 - I need you（用原生 audio 元素，iPhone / 安卓 / 微信兼容性最好）
   const musicBtn=document.getElementById('musicBtn');
-  let bgmWanted=false,bgmPaused=false,bgmCtx=null,bgmBuf=null,bgmNode=null,bgmGain=null,bgmEl=null,bgmLoading=false,bgmFetchFailed=false;
-  function isBgmPlaying(){
-    if(bgmPaused)return false;
-    if(bgmNode&&bgmCtx)return bgmCtx.state==='running';
-    if(bgmEl)return !bgmEl.paused&&!bgmEl.ended;
-    return false;
-  }
+  const bgm=document.getElementById('bgm');
+  let bgmPaused=false;
   function updateMusicIcon(){
     if(!musicBtn)return;
-    const on=isBgmPlaying();
+    const on=!!bgm&&!bgm.paused&&!bgm.ended;
     musicBtn.classList.toggle('playing',on);
     musicBtn.setAttribute('aria-label',on?'暂停音乐':'播放音乐');
     musicBtn.setAttribute('aria-pressed',on?'true':'false');
   }
-  function loadBgm(){
-    if(bgmLoading||bgmBuf||bgmFetchFailed)return;
-    bgmLoading=true;
-    fetch(encodeURI(BGM_SRC)).then(r=>{if(!r.ok)throw new Error('bgm');return r.arrayBuffer();})
-      .then(data=>{
-        const Ctx=window.AudioContext||window.webkitAudioContext;
-        if(!Ctx)throw new Error('no ctx');
-        if(!bgmCtx)bgmCtx=new Ctx();
-        return new Promise((res,rej)=>bgmCtx.decodeAudioData(data,res,rej));
-      })
-      .then(buf=>{bgmBuf=buf;bgmLoading=false;if(bgmWanted)startBgm();})
-      .catch(()=>{bgmLoading=false;bgmFetchFailed=true;if(bgmWanted)startBgm();});
-  }
-  function startBgm(){
-    if(bgmPaused)return;
-    bgmWanted=true;
-    if(!bgmCtx){
-      const Ctx=window.AudioContext||window.webkitAudioContext;
-      if(Ctx){
-        bgmCtx=new Ctx();
-        bgmCtx.addEventListener('statechange',()=>{
-          if(bgmNode&&bgmCtx.state!=='running'&&!bgmPaused){const p=bgmCtx.resume();if(p&&p.catch)p.catch(()=>{});}
-          updateMusicIcon();
-        });
-      }
+  function playBgm(){
+    if(!bgm||bgmPaused)return;
+    if(bgm.paused){
+      const p=bgm.play();
+      if(p&&p.catch)p.catch(()=>{});
     }
-    if(bgmCtx&&bgmCtx.state!=='running'){
-      const p=bgmCtx.resume();if(p&&p.then)p.then(updateMusicIcon,()=>{});
-    }
-    if(bgmBuf&&bgmCtx){
-      if(!bgmNode){
-        const src=bgmCtx.createBufferSource();src.buffer=bgmBuf;src.loop=true;
-        bgmGain=bgmCtx.createGain();bgmGain.gain.value=.55;
-        src.connect(bgmGain);bgmGain.connect(bgmCtx.destination);src.start(0);bgmNode=src;
-      }
-      updateMusicIcon();
-      return;
-    }
-    if(bgmFetchFailed){
-      if(!bgmEl){
-        bgmEl=new Audio(encodeURI(BGM_SRC));bgmEl.loop=true;bgmEl.volume=.55;bgmEl.preload='auto';
-        bgmEl.addEventListener('play',updateMusicIcon);bgmEl.addEventListener('pause',updateMusicIcon);
-      }
-      if(bgmEl.paused){const p=bgmEl.play();if(p&&p.then)p.then(updateMusicIcon,()=>{});}
-      updateMusicIcon();
-      return;
-    }
-    loadBgm();
+    updateMusicIcon();
   }
   function toggleBgm(){
-    if(isBgmPlaying()){
-      bgmPaused=true;
-      if(bgmCtx&&bgmCtx.state==='running'){const p=bgmCtx.suspend();if(p&&p.catch)p.catch(()=>{});}
-      if(bgmEl&&!bgmEl.paused)bgmEl.pause();
-      updateMusicIcon();
+    if(!bgm)return;
+    if(!bgm.paused&&!bgm.ended){
+      bgmPaused=true;bgm.pause();
     }else{
-      bgmPaused=false;
-      startBgm();
-      updateMusicIcon();
+      bgmPaused=false;playBgm();
     }
+    updateMusicIcon();
+  }
+  if(bgm){
+    bgm.loop=true;
+    bgm.preload='auto';
+    bgm.setAttribute('playsinline','');
+    bgm.setAttribute('webkit-playsinline','');
+    bgm.addEventListener('play',updateMusicIcon);
+    bgm.addEventListener('pause',updateMusicIcon);
+    bgm.addEventListener('playing',updateMusicIcon);
+    bgm.addEventListener('canplay',()=>{if(!bgmPaused&&bgm.paused)playBgm();});
   }
   if(musicBtn){
-    ['pointerdown','touchstart','touchend','keydown'].forEach(ev=>musicBtn.addEventListener(ev,e=>e.stopPropagation()));
+    ['pointerdown','touchstart','touchend','click','keydown'].forEach(ev=>musicBtn.addEventListener(ev,e=>e.stopPropagation()));
     musicBtn.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();toggleBgm();});
   }
-  ['pointerdown','touchstart','touchend','click','keydown'].forEach(ev=>window.addEventListener(ev,()=>startBgm(),{passive:true}));
-  document.addEventListener('WeixinJSBridgeReady',()=>startBgm(),false);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&bgmWanted)startBgm();});
+  ['pointerdown','touchstart','touchend','click','keydown'].forEach(ev=>window.addEventListener(ev,()=>playBgm(),{passive:true}));
+  document.addEventListener('WeixinJSBridgeReady',()=>playBgm(),false);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)playBgm();});
   updateMusicIcon();
-  try{startBgm();}catch(e){}
+  try{playBgm();}catch(e){}
   const END_FRAME=462,RATE=30;
   let intro=true,introStart=0,introFrame=-1,liveTime=0,liveLast=0,mix=0,target=0,raf=0,first=true,lastDraw=0;
   const wish=document.getElementById('wish');
