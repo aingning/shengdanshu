@@ -4796,41 +4796,46 @@ function drawGatheredStars(ctx,b,s,seeds) {
   const stage=document.getElementById('stage'),status=document.getElementById('status');
   const director=window.__director;
   if(!director){status.textContent='当前浏览器无法启动画面，请使用 Safari / Chrome 等浏览器，或开启硬件加速后重试。';return;}
-  // 背景音乐：两首循环播放（微信内用 mp3 直链，兼容性最好）
+  // 背景音乐：两首循环播放；先流式立即播放，中途断流时自动切到已缓存的完整音频
   const BGM_LIST=['utopia-i-need-you.mp3','sky-realm.mp3'];
   const BGM_URLS=BGM_LIST.map(s=>encodeURI(s));
   const isWeChat=/MicroMessenger/i.test(navigator.userAgent||'');
-  const bgmBlobs=[];
   const musicBtn=document.getElementById('musicBtn');
   const bgm=document.getElementById('bgm');
-  let bgmPaused=false,bgmIndex=0,bgmUsingBlob=false,bgmStarted=false,bgmTapGuard=false;
+  const bgmBlobs={},bgmFetching={};
+  let bgmPaused=false,bgmIndex=0,bgmUsingBlob=false,bgmTapGuard=false,bgmStalled=false,lastCt=0,stallTicks=0;
   function updateMusicIcon(){
     if(!musicBtn)return;
     const active=!!bgm&&!bgm.paused&&!bgm.ended;
-    const loading=active&&bgm.readyState<3; // 已点播但还在缓冲：转圈变淡，告诉用户正在加载
+    const loading=active&&(bgmStalled||bgm.readyState<3);
     musicBtn.classList.toggle('playing',active&&!loading);
     musicBtn.classList.toggle('loading',loading);
     musicBtn.setAttribute('aria-label',active?'暂停音乐':'播放音乐');
     musicBtn.setAttribute('aria-pressed',active?'true':'false');
   }
-  function fallbackToUrl(){
-    if(!bgm||!bgmUsingBlob)return;
-    bgmUsingBlob=false;
-    const t=bgm.currentTime||0;
-    bgm.src=BGM_URLS[bgmIndex];
+  // 整首缓存到本地，断流时可无缝接管
+  function prefetch(i){
+    if(bgmBlobs[i]||bgmFetching[i])return;
+    bgmFetching[i]=fetch(BGM_URLS[i])
+      .then(r=>{if(!r.ok)throw new Error('bgm');return r.blob();})
+      .then(b=>{bgmBlobs[i]=URL.createObjectURL(b);})
+      .catch(()=>{})
+      .then(()=>{bgmFetching[i]=null;});
+  }
+  function setSrc(url,keepPos){
+    if(!bgm)return;
+    const t=keepPos?bgm.currentTime||0:0;
+    bgmUsingBlob=String(url).indexOf('blob:')===0;
+    bgm.src=url;
     try{bgm.load();}catch(e){}
-    if(t>0)bgm.addEventListener('loadedmetadata',()=>{try{bgm.currentTime=t;}catch(e){}},{once:true});
-    bgm.addEventListener('canplay',()=>{if(!bgmPaused)playBgm();},{once:true});
+    if(t>0.2)bgm.addEventListener('loadedmetadata',()=>{try{bgm.currentTime=t;}catch(e){}},{once:true});
   }
   function playBgm(){
     if(!bgm||bgmPaused)return;
     if(!bgm.paused){updateMusicIcon();return;}
     let p=null;
     try{p=bgm.play();}catch(e){p=null;}
-    if(p&&p.catch)p.catch(err=>{
-      if(err&&err.name==='NotAllowedError')return; // 需要用户手势，等下一次点击
-      fallbackToUrl();
-    });
+    if(p&&p.catch)p.catch(()=>{});
     updateMusicIcon();
   }
   // 微信 iOS 需要调用一次 WeixinJSBridge 解锁；部分安卓机型该回调不返回，所以先直接播放
@@ -4840,21 +4845,27 @@ function drawGatheredStars(ctx,b,s,seeds) {
       try{WeixinJSBridge.invoke('getNetworkType',{},()=>playBgm());}catch(e){}
     }
   }
-  function swapToBlob(i){
-    if(!bgm||bgmStarted||i!==bgmIndex||!bgmBlobs[i]||!bgm.paused||bgmPaused)return;
-    bgmUsingBlob=true;
-    bgm.src=bgmBlobs[i];
-    try{bgm.load();}catch(e){}
+  // 断流时切到本地缓存并继续；本地也没有就轻推一下重新缓冲
+  function recoverStall(){
+    if(!bgm||bgmPaused)return;
+    const t=bgm.currentTime||0;
+    if(!bgmUsingBlob&&bgmBlobs[bgmIndex]){
+      setSrc(bgmBlobs[bgmIndex],true);
+      bgm.addEventListener('canplay',()=>{if(!bgmPaused)playBgm();},{once:true});
+      playBgm();
+      return;
+    }
+    try{bgm.currentTime=t+0.2;}catch(e){}
+    playBgm();
   }
-  function loadTrack(i,autoplay){
+  function startTrack(i,autoplay){
     if(!bgm)return;
     bgmIndex=i;
-    bgmUsingBlob=!!(bgmBlobs[i]&&!bgmStarted);
-    bgm.src=bgmBlobs[i]&&!bgmStarted?bgmBlobs[i]:BGM_URLS[i];
-    try{bgm.load();}catch(e){}
+    lastCt=0;stallTicks=0;bgmStalled=false;
+    setSrc(bgmBlobs[i]||BGM_URLS[i],false);
     if(autoplay&&!bgmPaused){
       bgm.addEventListener('canplay',()=>{if(!bgmPaused&&bgm.paused)playBgm();},{once:true});
-      playBgm();
+      wxPlay();
     }
   }
   function toggleBgm(){
@@ -4875,23 +4886,47 @@ function drawGatheredStars(ctx,b,s,seeds) {
     bgm.loop=false;
     bgm.preload='auto';
     ['playsinline','webkit-playsinline','x5-playsinline','x5-inline'].forEach(a=>bgm.setAttribute(a,''));
-    bgm.addEventListener('playing',()=>{bgmStarted=true;bgmPaused=false;updateMusicIcon();});
-    ['canplay','canplaythrough','waiting','stalled','progress','suspend','timeupdate'].forEach(ev=>bgm.addEventListener(ev,updateMusicIcon));
+    bgm.addEventListener('playing',()=>{bgmPaused=false;bgmStalled=false;updateMusicIcon();});
+    ['canplay','canplaythrough','progress','suspend'].forEach(ev=>bgm.addEventListener(ev,updateMusicIcon));
     bgm.addEventListener('pause',updateMusicIcon);
-    bgm.addEventListener('error',fallbackToUrl);
+    // 一断流就优先改用本地缓存，不等网络重连
+    bgm.addEventListener('waiting',()=>{
+      if(bgmPaused||bgm.paused)return;
+      if(!bgmUsingBlob&&bgmBlobs[bgmIndex]){
+        bgmStalled=true;updateMusicIcon();
+        recoverStall();
+      }else{
+        bgmStalled=true;updateMusicIcon();
+      }
+    });
+    bgm.addEventListener('stalled',()=>{if(!bgm.paused&&!bgmPaused){bgmStalled=true;updateMusicIcon();}});
     bgm.addEventListener('ended',()=>{
       updateMusicIcon();
-      loadTrack((bgmIndex+1)%BGM_LIST.length,true);
+      startTrack((bgmIndex+1)%BGM_LIST.length,true);
     });
-    loadTrack(0,false);
-    // 非微信环境预先缓存整首，播放时不易卡顿；微信内直接用直链更稳
-    if(!isWeChat){
-      BGM_LIST.forEach((name,i)=>{
-        fetch(BGM_URLS[i]).then(r=>{if(!r.ok)throw new Error('bgm');return r.blob();})
-          .then(blob=>{bgmBlobs[i]=URL.createObjectURL(blob);swapToBlob(i);})
-          .catch(()=>{});
-      });
-    }
+    startTrack(0,false);
+    prefetch(0);
+    setTimeout(()=>prefetch(1),3000);
+    // 看门狗：声音没在走就自愈，避免“音符在转但没声音”
+    setInterval(()=>{
+      if(!bgm||bgmPaused||bgm.ended)return;
+      if(bgm.paused){playBgm();return;} // 被意外暂停（如换源后需要手势）就尝试续播
+      const ct=bgm.currentTime||0;
+      if(ct>lastCt+0.05){
+        lastCt=ct;stallTicks=0;
+        if(bgmStalled){bgmStalled=false;updateMusicIcon();}
+        return;
+      }
+      stallTicks++;
+      bgmStalled=true;updateMusicIcon();
+      if(stallTicks===1)recoverStall();
+      else if(stallTicks>=4){
+        stallTicks=0;
+        setSrc(bgmBlobs[bgmIndex]||BGM_URLS[bgmIndex],true);
+        bgm.addEventListener('canplay',()=>{if(!bgmPaused)playBgm();},{once:true});
+        playBgm();
+      }
+    },1000);
   }
   if(musicBtn){
     ['pointerdown','touchstart','click','keydown'].forEach(ev=>musicBtn.addEventListener(ev,e=>e.stopPropagation(),{passive:true}));
