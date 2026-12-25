@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>点亮 梦 的圣诞树</title>
+<title>Merry Christmas · mengmeng</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#eef1f4;background:#040a12;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;min-height:100dvh;overflow:hidden}
 main{width:min(100vw,177.7778vh);width:min(100vw,177.7778dvh);aspect-ratio:16/9;position:relative;overflow:hidden;cursor:pointer}
@@ -4795,7 +4795,7 @@ function drawGatheredStars(ctx,b,s,seeds) {
   const director=window.__director;
   if(!director){status.textContent='当前浏览器无法启动画面，请使用 Safari / Chrome 等浏览器，或开启硬件加速后重试。';return;}
   // 背景音乐：乌托邦 → 天空之境，循环播放（原生 audio + 整首预加载为 blob，避免网络缓冲断断续续）
-  const BGM_LIST=['乌托邦 - I need you（宿命氛围感）.mp3','懂懂zz1 - 天空之境 (宿命氛围感).mp3'];
+  const BGM_LIST=['utopia-i-need-you.mp3','sky-realm.mp3'];
   const BGM_URLS=BGM_LIST.map(s=>encodeURI(s));
   const bgmBlobs=[];
   const musicBtn=document.getElementById('musicBtn');
